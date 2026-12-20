@@ -71,7 +71,7 @@ class Bot:
     # ---------- accounting helpers ----------
     def value(self, symbol, qty):
         bar = self.latest.get(symbol)
-        if bar is None or qty == 0:
+        if bar is None or qty <= 0 or int(bar["c"]) <= 0:
             return 0
         m = self.meta[symbol]
         return qty * int(bar["c"]) * 10 ** self.quote_scale // 10 ** (
@@ -85,10 +85,13 @@ class Bot:
         """Largest notional (quote units) whose modelled impact is about
         impact_bps, from the latest close depth. None if unknown."""
         bar = self.latest.get(symbol)
-        if bar is None:
+        if bar is None or int(bar["c"]) <= 0:
+            return 0
+        depths = bar.get("c_depth") or []
+        if not depths:
             return None
         inv = 0.0
-        for d in bar["c_depth"]:
+        for d in depths:
             d = int(d)
             if d <= 0:
                 return 0
@@ -311,6 +314,13 @@ class Bot:
                 self.closes[symbol] = []
                 self.symbols.append(symbol)
             close = int(bar["c"])
+            if close <= 0:
+                # A zero/negative print is corrupt data, not a -100% move:
+                # skip it so it cannot poison momentum/EMA/vol, trigger a
+                # spurious stop, or zero out position valuation. The last
+                # good bar stays in self.latest for sizing until a valid
+                # print arrives.
+                continue
             self.closes[symbol].append(close)
             self.latest[symbol] = bar
             if symbol in self.positions and close > self.entry_peak.get(symbol, 0):
