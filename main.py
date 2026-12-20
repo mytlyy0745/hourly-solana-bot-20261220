@@ -66,6 +66,7 @@ class Bot:
         self.order_seq = 0
         self.filled_trades = 0
         self.started = False
+        self.cooldown_until = {}     # symbol -> seq before which no rebuy
 
     # ---------- accounting helpers ----------
     def value(self, symbol, qty):
@@ -231,6 +232,12 @@ class Bot:
                                "symbol": symbol, "qty": str(sell_qty),
                                "max_slippage_bps": self.slippage_bps(symbol)})
                 sold.add(symbol)
+                # Cooldown: a stopped-out name is usually still falling;
+                # block rebuys for 6 bars so the next scheduled rebalance
+                # (every 4) cannot immediately re-enter the same decline
+                # and pay impact/slippage twice. Other names stay eligible,
+                # so trade count and rotation are unaffected.
+                self.cooldown_until[symbol] = seq + 6
 
         # 2) Rebalance on schedule, on the first tradable bar, or when a
         #    previous sell left a large cash pile to redeploy.
@@ -273,6 +280,8 @@ class Bot:
         ranked_buys = sorted(weights, key=lambda s: (-weights[s], s))
         for symbol in ranked_buys:
             if symbol in sold or cash_left < min_trade:
+                continue
+            if seq < self.cooldown_until.get(symbol, -1):
                 continue
             held = self.held_value(symbol)
             target_val = int(weights[symbol] * equity)
